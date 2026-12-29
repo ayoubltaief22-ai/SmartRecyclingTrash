@@ -1,0 +1,11 @@
+{
+  "prototype": "quatre_compartiments",
+  "default_class": "autre",
+  "min_confidence": 0.55,
+  "bins": {
+    "organique": { "bin": 1, "description": "Compartiment organique / compost" },
+    "papier": { "bin": 2, "description": "Papier et carton" },
+    "dechet": { "bin": 3, "description": "Déchets résiduels" },
+    "autre": { "bin": 4, "description": "Autre flux ou tri manuel" }
+  }
+}

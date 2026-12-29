@@ -1,0 +1,33 @@
+{
+  "prototype": "ecole_2_bacs_papier",
+  "default_class": "autre",
+  "min_confidence": 0.5,
+  "physical_bins": {
+    "1": {
+      "label": "Bac papier",
+      "hint": "Papier et carton propres, recyclables"
+    },
+    "2": {
+      "label": "Bac reste",
+      "hint": "Organique, résiduel, plastique, incertain — tout sauf papier recyclable"
+    }
+  },
+  "bins": {
+    "papier": {
+      "bin": 1,
+      "description": "Bac papier recyclable"
+    },
+    "organique": {
+      "bin": 2,
+      "description": "Bac reste — organique"
+    },
+    "dechet": {
+      "bin": 2,
+      "description": "Bac reste — résiduel"
+    },
+    "autre": {
+      "bin": 2,
+      "description": "Bac reste — autre ou doute"
+    }
+  }
+}
