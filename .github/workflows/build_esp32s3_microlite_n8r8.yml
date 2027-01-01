@@ -33,40 +33,42 @@ jobs:
       - name: Clone microlite stack
         run: |
           git clone --depth 1 https://github.com/mocleiri/tensorflow-micropython-examples.git tflm-examples
-          git -C tflm-examples submodule update --init --recursive --depth 1
+          git -C tflm-examples submodule update --init --depth 1 tflm_esp_kernels
+          git -C tflm-examples/tflm_esp_kernels submodule update --init --recursive --depth 1
           rm -rf tflm-examples/micropython-ulab
           git clone --depth 1 --branch 6.12.1 https://github.com/v923z/micropython-ulab.git tflm-examples/micropython-ulab
           sed -i 's/-Wno-error=maybe-uninitialized/-Wno-error=maybe-uninitialized -Wno-error=stringop-overflow/' tflm-examples/micropython-modules/microlite/micropython.cmake
 
-      - name: Generate microlite TFLM tree (person_detection ops)
-        run: |
-          . /opt/esp/idf/export.sh
-          pip3 install Pillow Wave
-          cd tflm-examples/tensorflow
-          python3 ./tensorflow/lite/micro/tools/project_generation/create_tflm_tree.py \
-            --examples person_detection,micro_speech --rename_cc_to_cpp \
-            ../micropython-modules/microlite/tflm
-
       - name: Patch microlite for MicroPython 1.24 + esp32-camera
         run: |
-          cat <<'EOF' > tflm-examples/micropython-modules/micropython-camera-driver/micropython.cmake
-          set(CAMERA_TYPE "esp32")
-          if (CAMERA_TYPE STREQUAL "esp32")
-          add_library(usermod_esp32camera INTERFACE)
-          target_sources(usermod_esp32camera INTERFACE
-            ${CMAKE_CURRENT_LIST_DIR}/modcamera.c
+          python3 - <<'PY'
+          from pathlib import Path
+          cmake = Path("tflm-examples/micropython-modules/micropython-camera-driver/micropython.cmake")
+          cmake.write_text(
+              '\n'.join(
+                  [
+                      'set(CAMERA_TYPE "esp32")',
+                      'if (CAMERA_TYPE STREQUAL "esp32")',
+                      'add_library(usermod_esp32camera INTERFACE)',
+                      'target_sources(usermod_esp32camera INTERFACE',
+                      '  ${CMAKE_CURRENT_LIST_DIR}/modcamera.c',
+                      ')',
+                      'target_include_directories(usermod_esp32camera INTERFACE',
+                      '  ${CMAKE_CURRENT_LIST_DIR}',
+                      '  ${PROJECT_DIR}/managed_components/espressif__esp32-camera/driver/include',
+                      ')',
+                      'target_compile_definitions(usermod_esp32camera INTERFACE',
+                      '  MICROPY_PY_CAMERA=1',
+                      ')',
+                      'target_link_libraries(usermod INTERFACE usermod_esp32camera)',
+                      'micropy_gather_target_properties(usermod_esp32camera)',
+                      'endif()',
+                      '',
+                  ]
+              ),
+              encoding='utf-8',
           )
-          target_include_directories(usermod_esp32camera INTERFACE
-            ${CMAKE_CURRENT_LIST_DIR}
-            ${PROJECT_DIR}/managed_components/espressif__esp32-camera/driver/include
-          )
-          target_compile_definitions(usermod_esp32camera INTERFACE
-            MICROPY_PY_CAMERA=1
-          )
-          target_link_libraries(usermod INTERFACE usermod_esp32camera)
-          micropy_gather_target_properties(usermod_esp32camera)
-          endif()
-          EOF
+          PY
           python3 - <<'PY'
           import glob, re
 
