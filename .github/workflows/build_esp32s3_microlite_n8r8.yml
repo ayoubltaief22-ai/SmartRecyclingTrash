@@ -133,23 +133,16 @@ jobs:
         run: |
           . /opt/esp/idf/export.sh
           cd micropython/ports/esp32
-          set -o pipefail
-          if ! make BOARD=ESP32_GENERIC_S3 BOARD_VARIANT=SPIRAM_OCT \
+          set +e
+          make BOARD=ESP32_GENERIC_S3 BOARD_VARIANT=SPIRAM_OCT \
             USER_C_MODULES="${GITHUB_WORKSPACE}/tflm-examples/micropython-modules/micropython.cmake" \
-            -j$(nproc) 2>&1 | tee build.log; then
-            echo "==== BUILD FAILED — error lines ===="
-            grep -E "error:|Error |fatal error:|undefined reference|No such file|FAILED:|ninja: build stopped" build.log | tail -n 40 || true
-            echo "==== BUILD FAILED — last 60 lines ===="
-            tail -n 60 build.log
-            python3 - <<'PY'
-          import pathlib, re
-          log = pathlib.Path("build.log").read_text(errors="replace").splitlines()
-          hits = [ln for ln in log if re.search(r"error:|fatal error:|undefined reference|No such file|FAILED:", ln)]
-          tail = log[-25:]
-          for ln in (hits[-8:] + ["---"] + tail)[:10]:
-              msg = ln.replace("%", "%25").replace("\r", "")[:900]
-              print(f"::error::{msg}")
-          PY
+            -j$(nproc) > build.log 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            python3 -c 'import pathlib,re; log=pathlib.Path("build.log").read_text(errors="replace").splitlines(); hits=[ln for ln in log if re.search(r"error:|fatal error:|undefined reference|No such file|FAILED:|CMake Error", ln)];
+[print("::error::"+ln.replace("%","%25")[:900]) for ln in (hits[-6:] or log[-6:])]'
+            tail -n 40 build.log
             exit 1
           fi
           cp build-ESP32_GENERIC_S3-SPIRAM_OCT/firmware.bin \
