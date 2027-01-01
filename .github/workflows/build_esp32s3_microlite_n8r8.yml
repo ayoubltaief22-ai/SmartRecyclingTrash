@@ -140,8 +140,7 @@ jobs:
           rc=$?
           set -e
           if [ "$rc" -ne 0 ]; then
-            python3 -c 'import pathlib,re; log=pathlib.Path("build.log").read_text(errors="replace").splitlines(); hits=[ln for ln in log if re.search(r"error:|fatal error:|undefined reference|No such file|FAILED:|CMake Error", ln)];
-[print("::error::"+ln.replace("%","%25")[:900]) for ln in (hits[-6:] or log[-6:])]'
+            python3 "${GITHUB_WORKSPACE}/tools/ci_report_build_errors.py" build.log
             tail -n 40 build.log
             exit 1
           fi
