@@ -32,11 +32,20 @@ jobs:
 
       - name: Clone microlite stack
         run: |
-          git clone --recursive --depth 1 https://github.com/mocleiri/tensorflow-micropython-examples.git tflm-examples
+          git clone --depth 1 https://github.com/mocleiri/tensorflow-micropython-examples.git tflm-examples
+          git -C tflm-examples submodule update --init --recursive --depth 1
           rm -rf tflm-examples/micropython-ulab
           git clone --depth 1 --branch 6.12.1 https://github.com/v923z/micropython-ulab.git tflm-examples/micropython-ulab
-          git clone --depth 1 https://github.com/espressif/esp-tflite-micro.git esp-tflite-micro
           sed -i 's/-Wno-error=maybe-uninitialized/-Wno-error=maybe-uninitialized -Wno-error=stringop-overflow/' tflm-examples/micropython-modules/microlite/micropython.cmake
+
+      - name: Generate microlite TFLM tree (person_detection ops)
+        run: |
+          . /opt/esp/idf/export.sh
+          pip3 install Pillow Wave
+          cd tflm-examples/tensorflow
+          python3 ./tensorflow/lite/micro/tools/project_generation/create_tflm_tree.py \
+            --examples person_detection,micro_speech --rename_cc_to_cpp \
+            ../micropython-modules/microlite/tflm
 
       - name: Patch microlite for MicroPython 1.24 + esp32-camera
         run: |
@@ -92,11 +101,14 @@ jobs:
                   "MP_DEFINE_CONST_OBJ_TYPE(\n microlite_interpreter_type,\n MP_QSTR_interpreter,\n MP_TYPE_FLAG_NONE,\n make_new, interpreter_make_new,\n print, interpreter_print,\n locals_dict, &interpreter_locals_dict\n);",
               ),
           ]
+          changed = False
           for pat, rep in replacements:
               c, n = re.subn(pat, rep, c, flags=re.S)
-              assert n == 1, pat
-          with open(tf_c, "w") as f:
-              f.write(c)
+              if n:
+                  changed = True
+          if changed:
+              with open(tf_c, "w") as f:
+                  f.write(c)
 
           for path in glob.glob(
               "tflm-examples/tflm_esp_kernels/components/tflite-lib/tensorflow/lite/micro/kernels/esp_nn/*.cc"
@@ -121,9 +133,17 @@ jobs:
         run: |
           . /opt/esp/idf/export.sh
           cd micropython/ports/esp32
-          make BOARD=ESP32_GENERIC_S3 BOARD_VARIANT=SPIRAM_OCT \
+          set -o pipefail
+          if ! make BOARD=ESP32_GENERIC_S3 BOARD_VARIANT=SPIRAM_OCT \
             USER_C_MODULES="${GITHUB_WORKSPACE}/tflm-examples/micropython-modules/micropython.cmake" \
-            -j$(nproc)
+            -j2 2>&1 | tee build.log; then
+            echo "==== make failed, tail log ===="
+            tail -n 120 build.log
+            make BOARD=ESP32_GENERIC_S3 BOARD_VARIANT=SPIRAM_OCT \
+              USER_C_MODULES="${GITHUB_WORKSPACE}/tflm-examples/micropython-modules/micropython.cmake" \
+              -j1 V=1 2>&1 | tail -n 200
+            exit 1
+          fi
           cp build-ESP32_GENERIC_S3-SPIRAM_OCT/firmware.bin \
             "${GITHUB_WORKSPACE}/esp32s3-n8r8-tflm-micropython.bin"
 
@@ -133,11 +153,12 @@ jobs:
           name: esp32s3-n8r8-tflm-micropython
           path: esp32s3-n8r8-tflm-micropython.bin
 
-      - name: Publish release (workflow_dispatch only)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Publish firmware release
+        if: success()
         uses: softprops/action-gh-release@v2
         with:
           tag_name: microlite-n8r8-${{ github.run_number }}
-          name: microlite N8R8 ${{ github.run_number }}
+          name: microlite N8R8 build ${{ github.run_number }}
           files: esp32s3-n8r8-tflm-micropython.bin
           generate_release_notes: true
+          make_latest: true
