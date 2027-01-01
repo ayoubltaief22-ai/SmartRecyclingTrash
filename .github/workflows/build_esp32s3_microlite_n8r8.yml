@@ -130,25 +130,30 @@ jobs:
         run: make -C micropython/mpy-cross -j$(nproc)
 
       - name: Build ESP32-S3 N8R8 (SPIRAM_OCT, 8 Mo flash)
-        id: buildfw
-        continue-on-error: true
         run: |
           . /opt/esp/idf/export.sh
           cd micropython/ports/esp32
-          make BOARD=ESP32_GENERIC_S3 BOARD_VARIANT=SPIRAM_OCT \
+          set -o pipefail
+          if ! make BOARD=ESP32_GENERIC_S3 BOARD_VARIANT=SPIRAM_OCT \
             USER_C_MODULES="${GITHUB_WORKSPACE}/tflm-examples/micropython-modules/micropython.cmake" \
-            -j$(nproc) 2>&1 | tee build.log
+            -j$(nproc) 2>&1 | tee build.log; then
+            echo "==== BUILD FAILED — error lines ===="
+            grep -E "error:|Error |fatal error:|undefined reference|No such file|FAILED:|ninja: build stopped" build.log | tail -n 40 || true
+            echo "==== BUILD FAILED — last 60 lines ===="
+            tail -n 60 build.log
+            python3 - <<'PY'
+          import pathlib, re
+          log = pathlib.Path("build.log").read_text(errors="replace").splitlines()
+          hits = [ln for ln in log if re.search(r"error:|fatal error:|undefined reference|No such file|FAILED:", ln)]
+          tail = log[-25:]
+          for ln in (hits[-8:] + ["---"] + tail)[:10]:
+              msg = ln.replace("%", "%25").replace("\r", "")[:900]
+              print(f"::error::{msg}")
+          PY
+            exit 1
+          fi
           cp build-ESP32_GENERIC_S3-SPIRAM_OCT/firmware.bin \
             "${GITHUB_WORKSPACE}/esp32s3-n8r8-tflm-micropython.bin"
-
-      - name: Build log tail (public summary)
-        if: steps.buildfw.outcome == 'failure'
-        run: |
-          echo "### make failed — last 80 lines" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          tail -n 80 micropython/ports/esp32/build.log >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          exit 1
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
