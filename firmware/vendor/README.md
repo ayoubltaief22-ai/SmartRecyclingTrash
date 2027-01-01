@@ -7,8 +7,15 @@ Source : [Freenove_ESP32_S3_WROOM_Board](https://github.com/Freenove/Freenove_ES
 Flash depuis la racine du projet :
 
 ```powershell
-.\tools\flash_camera_firmware.ps1 -Port COM7
+.\tools\flash_camera_firmware.ps1 -Port COM10
 ```
+
+## Inférence sur la carte (microlite)
+
+FNK0085 = **8 Mo flash** — ne pas utiliser `esp32s3_n16r8_DO_NOT_USE.bin` (16 Mo).
+
+Obtenir `microlite_esp32s3_8mb_octal.bin` via `python tools\download_microlite_firmware.py`
+ou voir `docs/deploy-modele-esp32.md`.
 
 Test sans Thonny :
 

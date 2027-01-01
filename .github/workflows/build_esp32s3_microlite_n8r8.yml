@@ -1,0 +1,143 @@
+# MicroPython + microlite + camera pour FNK0085 (8 Mo flash, PSRAM octale).
+# Artifact / release : esp32s3-n8r8-tflm-micropython.bin
+# → tools/download_microlite_firmware.py → firmware/vendor/microlite_esp32s3_8mb_octal.bin
+
+name: Build microlite N8R8
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build_esp32s3_microlite_n8r8.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v5.2.2
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone MicroPython (v1.24.1) & deps
+        run: |
+          git clone --depth 1 --branch v1.24.1 https://github.com/micropython/micropython.git micropython
+          git -C micropython submodule update --init --depth 1 lib/berkeley-db-1.xx lib/tinyusb lib/micropython-lib
+          printf '  espressif/tinyusb: "~0.18.0"\n' >> micropython/ports/esp32/main_esp32s3/idf_component.yml
+          printf '  espressif/esp32-camera: "^2.0.12"\n' >> micropython/ports/esp32/main_esp32s3/idf_component.yml
+
+      - name: Clone microlite stack
+        run: |
+          git clone --recursive --depth 1 https://github.com/mocleiri/tensorflow-micropython-examples.git tflm-examples
+          rm -rf tflm-examples/micropython-ulab
+          git clone --depth 1 --branch 6.12.1 https://github.com/v923z/micropython-ulab.git tflm-examples/micropython-ulab
+          git clone --depth 1 https://github.com/espressif/esp-tflite-micro.git esp-tflite-micro
+          sed -i 's/-Wno-error=maybe-uninitialized/-Wno-error=maybe-uninitialized -Wno-error=stringop-overflow/' tflm-examples/micropython-modules/microlite/micropython.cmake
+
+      - name: Patch microlite for MicroPython 1.24 + esp32-camera
+        run: |
+          cat <<'EOF' > tflm-examples/micropython-modules/micropython-camera-driver/micropython.cmake
+          set(CAMERA_TYPE "esp32")
+          if (CAMERA_TYPE STREQUAL "esp32")
+          add_library(usermod_esp32camera INTERFACE)
+          target_sources(usermod_esp32camera INTERFACE
+            ${CMAKE_CURRENT_LIST_DIR}/modcamera.c
+          )
+          target_include_directories(usermod_esp32camera INTERFACE
+            ${CMAKE_CURRENT_LIST_DIR}
+            ${PROJECT_DIR}/managed_components/espressif__esp32-camera/driver/include
+          )
+          target_compile_definitions(usermod_esp32camera INTERFACE
+            MICROPY_PY_CAMERA=1
+          )
+          target_link_libraries(usermod INTERFACE usermod_esp32camera)
+          micropy_gather_target_properties(usermod_esp32camera)
+          endif()
+          EOF
+          python3 - <<'PY'
+          import glob, re
+
+          for path in (
+              glob.glob("tflm-examples/micropython-modules/microlite/*.[ch]")
+              + glob.glob("tflm-examples/micropython-modules/microlite/*.cpp")
+              + glob.glob("tflm-examples/micropython-modules/micropython-camera-driver/*.[ch]")
+          ):
+              with open(path, "r") as f:
+                  s = f.read()
+              s2 = re.sub(r"\bSTATIC\b", "static", s)
+              s2 = s2.replace('#include "esp_spi_flash.h"\n', "")
+              s2 = s2.replace("#if MICROPY_PY_CAMERA", "#if 1")
+              if s2 != s:
+                  with open(path, "w") as f:
+                      f.write(s2)
+
+          tf_c = "tflm-examples/micropython-modules/microlite/tensorflow-microlite.c"
+          with open(tf_c, "r") as f:
+              c = f.read()
+          replacements = [
+              (
+                  r"const mp_obj_type_t microlite_tensor_type = \{[^}]*\{ &mp_type_type \},[^;]*\};",
+                  "MP_DEFINE_CONST_OBJ_TYPE(\n microlite_tensor_type,\n MP_QSTR_tensor,\n MP_TYPE_FLAG_NONE,\n print, tensor_print,\n locals_dict, &tensor_locals_dict\n);",
+              ),
+              (
+                  r"const mp_obj_type_t microlite_audio_frontend_type = \{[^}]*\{ &mp_type_type \},[^;]*\};",
+                  "MP_DEFINE_CONST_OBJ_TYPE(\n microlite_audio_frontend_type,\n MP_QSTR_audio_frontend,\n MP_TYPE_FLAG_NONE,\n make_new, af_make_new,\n print, af_print,\n locals_dict, &audio_frontend_locals_dict\n);",
+              ),
+              (
+                  r"const mp_obj_type_t microlite_interpreter_type = \{[^}]*\{ &mp_type_type \},[^;]*\};",
+                  "MP_DEFINE_CONST_OBJ_TYPE(\n microlite_interpreter_type,\n MP_QSTR_interpreter,\n MP_TYPE_FLAG_NONE,\n make_new, interpreter_make_new,\n print, interpreter_print,\n locals_dict, &interpreter_locals_dict\n);",
+              ),
+          ]
+          for pat, rep in replacements:
+              c, n = re.subn(pat, rep, c, flags=re.S)
+              assert n == 1, pat
+          with open(tf_c, "w") as f:
+              f.write(c)
+
+          for path in glob.glob(
+              "tflm-examples/tflm_esp_kernels/components/tflite-lib/tensorflow/lite/micro/kernels/esp_nn/*.cc"
+          ):
+              with open(path, "r") as f:
+                  s = f.read()
+              s2 = re.sub(r"(\.channels\s*=\s*[^,\n]+),\s*1\b", r"\1, .extra = 1", s)
+              s2 = re.sub(
+                  r"(\.height\s*=\s*filter_height),\s*0,\s*0\b",
+                  r"\1, .channels = 0, .extra = 0",
+                  s2,
+              )
+              if s2 != s:
+                  with open(path, "w") as f:
+                      f.write(s2)
+          PY
+
+      - name: Build mpy-cross
+        run: make -C micropython/mpy-cross -j$(nproc)
+
+      - name: Build ESP32-S3 N8R8 (SPIRAM_OCT, 8 Mo flash)
+        run: |
+          . /opt/esp/idf/export.sh
+          cd micropython/ports/esp32
+          make BOARD=ESP32_GENERIC_S3 BOARD_VARIANT=SPIRAM_OCT \
+            USER_C_MODULES="${GITHUB_WORKSPACE}/tflm-examples/micropython-modules/micropython.cmake" \
+            -j$(nproc)
+          cp build-ESP32_GENERIC_S3-SPIRAM_OCT/firmware.bin \
+            "${GITHUB_WORKSPACE}/esp32s3-n8r8-tflm-micropython.bin"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32s3-n8r8-tflm-micropython
+          path: esp32s3-n8r8-tflm-micropython.bin
+
+      - name: Publish release (workflow_dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: microlite-n8r8-${{ github.run_number }}
+          name: microlite N8R8 ${{ github.run_number }}
+          files: esp32s3-n8r8-tflm-micropython.bin
+          generate_release_notes: true
