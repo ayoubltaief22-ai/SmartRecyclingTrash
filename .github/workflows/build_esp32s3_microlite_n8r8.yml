@@ -32,9 +32,7 @@ jobs:
 
       - name: Clone microlite stack
         run: |
-          git clone --depth 1 https://github.com/mocleiri/tensorflow-micropython-examples.git tflm-examples
-          git -C tflm-examples submodule update --init --depth 1 tflm_esp_kernels
-          git -C tflm-examples/tflm_esp_kernels submodule update --init --recursive --depth 1
+          git clone --recursive --depth 1 https://github.com/mocleiri/tensorflow-micropython-examples.git tflm-examples
           rm -rf tflm-examples/micropython-ulab
           git clone --depth 1 --branch 6.12.1 https://github.com/v923z/micropython-ulab.git tflm-examples/micropython-ulab
           sed -i 's/-Wno-error=maybe-uninitialized/-Wno-error=maybe-uninitialized -Wno-error=stringop-overflow/' tflm-examples/micropython-modules/microlite/micropython.cmake
@@ -132,22 +130,25 @@ jobs:
         run: make -C micropython/mpy-cross -j$(nproc)
 
       - name: Build ESP32-S3 N8R8 (SPIRAM_OCT, 8 Mo flash)
+        id: buildfw
+        continue-on-error: true
         run: |
           . /opt/esp/idf/export.sh
           cd micropython/ports/esp32
-          set -o pipefail
-          if ! make BOARD=ESP32_GENERIC_S3 BOARD_VARIANT=SPIRAM_OCT \
+          make BOARD=ESP32_GENERIC_S3 BOARD_VARIANT=SPIRAM_OCT \
             USER_C_MODULES="${GITHUB_WORKSPACE}/tflm-examples/micropython-modules/micropython.cmake" \
-            -j2 2>&1 | tee build.log; then
-            echo "==== make failed, tail log ===="
-            tail -n 120 build.log
-            make BOARD=ESP32_GENERIC_S3 BOARD_VARIANT=SPIRAM_OCT \
-              USER_C_MODULES="${GITHUB_WORKSPACE}/tflm-examples/micropython-modules/micropython.cmake" \
-              -j1 V=1 2>&1 | tail -n 200
-            exit 1
-          fi
+            -j$(nproc) 2>&1 | tee build.log
           cp build-ESP32_GENERIC_S3-SPIRAM_OCT/firmware.bin \
             "${GITHUB_WORKSPACE}/esp32s3-n8r8-tflm-micropython.bin"
+
+      - name: Build log tail (public summary)
+        if: steps.buildfw.outcome == 'failure'
+        run: |
+          echo "### make failed — last 80 lines" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 80 micropython/ports/esp32/build.log >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
