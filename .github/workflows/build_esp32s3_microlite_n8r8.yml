@@ -29,6 +29,7 @@ jobs:
           git -C micropython submodule update --init --depth 1 lib/berkeley-db-1.xx lib/tinyusb lib/micropython-lib
           printf '  espressif/tinyusb: "~0.18.0"\n' >> micropython/ports/esp32/main_esp32s3/idf_component.yml
           printf '  espressif/esp32-camera: "^2.0.12"\n' >> micropython/ports/esp32/main_esp32s3/idf_component.yml
+          python3 -c "open('micropython/ports/esp32/partitions-8MiB.csv','w').write('nvs,data,nvs,0x9000,0x6000,\nphy_init,data,phy,0xf000,0x1000,\nfactory,app,factory,0x10000,0x300000,\nvfs,data,fat,0x310000,0x4F0000,\n')"
 
       - name: Clone microlite stack
         run: |
